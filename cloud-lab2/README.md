@@ -112,13 +112,3 @@ docker compose -f docker-compose.yml -f docker-compose.limits.yml up -d --force-
 ```
 
 Значения в `docker-compose.limits.yml` — стартовые. Подберите их под свою машину по выводу `scripts/05-limits.sh normal`: если там есть `OOMKilled=true`, `nr_throttled` растёт, а часть ответов не `200`, поднимайте лимиты ступенями и повторяйте.
-
-## Частые проблемы
-
-| Проблема | Решение |
-|----------|---------|
-| `port is already allocated` (8080) | Порт занят: поменяйте `"8080:80"` в `docker-compose.yml`. |
-| Бэкенд `unhealthy` | `docker compose logs backend db`. Обычно БД ещё стартует или неверный пароль в `.env` (после смены пароля удалите том: `docker compose down -v`). |
-| Скрипты `.sh` не запускаются в PowerShell | Откройте Git Bash и запускайте `bash scripts/...`. |
-| `docker build` на плохом образе долго качает пакеты | Это нормально: `apt-get update/install` выполняется заново при каждой правке кода (смысл замера кеша). |
-| `nr_throttled: недоступно` | cgroup v1 или Docker Desktop без доступа к `cpu.stat`. Ориентируйтесь на `docker stats`. |
