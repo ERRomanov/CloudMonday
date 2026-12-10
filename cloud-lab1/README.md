@@ -55,7 +55,7 @@ lab1/
 
 ### 1. Имена хостов
 
-Браузеру нужно знать, что `lab.local` и `second.local` — это ваш компьютер. Добавьте в файл hosts строку:
+Браузеру нужно знать, что `lab.local` и `second.local` - это ваш компьютер. Добавьте в файл hosts строку:
 
 ```
 127.0.0.1 lab.local second.local
@@ -97,7 +97,7 @@ Linux/macOS (порты 80 и 443 требуют прав администрат
 sudo ./start-nginx.sh
 ```
 
-Windows (из папки лабы, в cmd или PowerShell; путь к `nginx.exe` — ваш):
+Windows (из папки лабы, в cmd или PowerShell; путь к `nginx.exe` - ваш):
 
 ```powershell
 C:\nginx\nginx.exe -p "D:/путь/к/lab1/" -c nginx/nginx.conf -e logs/error.log
