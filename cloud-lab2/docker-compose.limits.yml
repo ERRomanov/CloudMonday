@@ -1,0 +1,27 @@
+# Стартовые значения «нормальных» лимитов. Их нужно проверить и подобрать под вашу машину
+# скриптом scripts/05-limits.sh (docker stats под нагрузкой, OOMKilled, троттлинг).
+# Запуск поверх основного файла:
+#   docker compose -f docker-compose.yml -f docker-compose.limits.yml up -d
+services:
+  backend:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 192M
+        reservations:
+          memory: 96M
+  db:
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 256M
+        reservations:
+          memory: 128M
+  frontend:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 64M

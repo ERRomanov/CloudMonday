@@ -1,0 +1,22 @@
+# Слишком тесные лимиты — для эксперимента (ловим троттлинг и OOM).
+# Запуск поверх основного файла:
+#   docker compose -f docker-compose.yml -f docker-compose.limits-tight.yml up -d
+services:
+  backend:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.10"
+          memory: 32M
+  db:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.20"
+          memory: 48M
+  frontend:
+    deploy:
+      resources:
+        limits:
+          cpus: "0.10"
+          memory: 16M

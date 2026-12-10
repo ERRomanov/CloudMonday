@@ -1,0 +1,59 @@
+=== 1. docker compose up: все три сервиса одной командой
+#26 DONE 0.1s
+
+#27 [frontend] resolving provenance for metadata file
+#27 DONE 0.0s
+ Image notes-backend:good Built 
+ Image notes-frontend:good Built 
+ Container notes-backend-1 Running 
+ Container notes-frontend-1 Running 
+ Container notes-db-1 Starting 
+ Container notes-db-1 Started 
+ Container notes-db-1 Waiting 
+ Container notes-db-1 Healthy 
+ Container notes-backend-1 Waiting 
+ Container notes-backend-1 Error dependency backend failed to start
+dependency failed to start: container notes-backend-1 is unhealthy
+
+NAME               IMAGE                                                                     COMMAND                  SERVICE    CREATED         STATUS                     PORTS
+notes-backend-1    sha256:eed1afe069714e6c2022079d1c552f25ef8725f55621919a5066f32f516df771   "gunicorn --bind 0.0…"   backend    6 minutes ago   Up 6 minutes (unhealthy)   5000/tcp
+notes-db-1         postgres:16.4-alpine                                                      "docker-entrypoint.s…"   db         5 minutes ago   Up 6 seconds (healthy)     5432/tcp
+notes-frontend-1   sha256:726ce9d49ba4dabd8bbef7ac65a4048f15475863df3d87b20a14cf32185347f6   "/docker-entrypoint.…"   frontend   6 minutes ago   Up 5 minutes (healthy)     0.0.0.0:8080->80/tcp, [::]:8080->80/tcp
+
+=== 2. Сервисы общаются между собой (фронт -> бэкенд -> БД)
+  GET /api/health через фронт: {"db":"up","instance":"d99584b6bf8d","status":"ok"}
+  [PASS] запрос прошёл через все три сервиса
+
+=== 3. Пользователь внутри контейнера
+  docker compose exec backend whoami -> app
+  [PASS] бэкенд работает от обычного пользователя (app)
+
+=== 4. Данные в именованном томе переживают пересоздание контейнера БД
+  записали: запись для проверки тома 160500
+  том: notes_pgdata
+  удаляем контейнер БД (docker compose rm -sf db)
+     Container notes-db-1 Stopping 
+     Container notes-db-1 Stopped 
+    Going to remove notes-db-1
+     Container notes-db-1 Removing 
+     Container notes-db-1 Removed 
+  контейнеров БД сейчас: 0
+  поднимаем заново
+     Container notes-db-1 Healthy 
+     Container notes-frontend-1 Healthy 
+     Container notes-backend-1 Healthy 
+  [FAIL] запись потеряна
+
+=== 5. Сетевая изоляция: фронт не достаёт до БД, бэкенд достаёт
+  сети:
+    notes_frontnet: notes-frontend-1 notes-backend-1 
+    notes_backnet: notes-db-1 notes-backend-1 
+  $ docker compose exec frontend nc -w 2 db 5432   (попытка подключиться к БД с фронта)
+    nc: bad address 'db'
+  [PASS] фронт не может подключиться к БД (ошибка соединения)
+  $ docker compose exec backend python -c "socket.create_connection(('db', 5432))"
+    соединение установлено
+  [PASS] бэкенд подключается к БД
+
+==============================================
+Итого: PASS=4, FAIL=1

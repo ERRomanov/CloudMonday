@@ -1,0 +1,4 @@
+NAME               IMAGE                  COMMAND                  SERVICE    CREATED              STATUS                    PORTS
+notes-backend-1    notes-backend:good     "gunicorn --bind 0.0…"   backend    About a minute ago   Up 51 seconds (healthy)   5000/tcp
+notes-db-1         postgres:16.4-alpine   "docker-entrypoint.s…"   db         About a minute ago   Up 56 seconds (healthy)   5432/tcp
+notes-frontend-1   notes-frontend:good    "/docker-entrypoint.…"   frontend   58 seconds ago       Up 45 seconds (healthy)   0.0.0.0:8080->80/tcp, [::]:8080->80/tcp

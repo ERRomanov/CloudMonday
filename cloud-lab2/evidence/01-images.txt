@@ -1,0 +1,25 @@
+=== Сборка образов
+notes-backend:bad  собран
+notes-backend:good собран
+
+=== 1. Размер образов
+REPOSITORY:TAG         SIZE
+notes-backend:good     228MB
+notes-backend:bad      1.77GB
+bad  = 1688 МБ
+good = 217 МБ
+[PASS] хороший образ меньше плохого в 7.8 раза
+
+=== 2. Пользователь, от которого работает процесс
+bad : root
+good: app
+(для запущенного стека: docker compose exec backend whoami — см. 03-stack.sh)
+
+=== 3. Секрет в плохом образе виден в истории слоёв
+ENV DB_PASSWORD=notes_pass
+
+=== 4. Количество слоёв и HEALTHCHECK
+слоёв bad : 20
+слоёв good: 19
+HEALTHCHECK bad : нет
+HEALTHCHECK good: есть
