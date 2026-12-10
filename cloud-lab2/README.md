@@ -58,7 +58,7 @@ docker build -f Dockerfile     -t notes-backend:good .
 docker images | grep notes-backend
 ```
 
-Список ошибок «плохого» образа и их исправлений — в [REPORT.md](REPORT.md) (раздел 3).
+Список ошибок «плохого» образа и их исправлений - в [REPORT.md](REPORT.md) (раздел 3).
 
 ## Проверки для отчёта
 
@@ -96,7 +96,7 @@ docker stats                                    # ★ потребление п�
 
 - **healthcheck** у каждого сервиса: `pg_isready` у БД, запрос к `/api/health` у бэкенда (он проверяет и связь с БД), `wget` у фронта.
 - **restart: always**: упавший контейнер поднимается заново. (`unless-stopped` не подошёл бы для демонстрации: Docker может считать `kill` ручной остановкой.)
-- **depends_on с `condition: service_healthy`**: бэкенд стартует после готовности БД, фронт — после готовности бэкенда.
+- **depends_on с `condition: service_healthy`**: бэкенд стартует после готовности БД, фронт - после готовности бэкенда.
 - **Переподключение**: бэкенд открывает соединение с БД на каждый запрос, поэтому после перезапуска БД он снова работает без перезапуска. Фронт резолвит имя `backend` заново (`resolver 127.0.0.11 valid=5s`), поэтому не держит устаревший IP.
 
 ## Лимиты ресурсов
@@ -111,4 +111,4 @@ docker compose -f docker-compose.yml -f docker-compose.limits-tight.yml up -d --
 docker compose -f docker-compose.yml -f docker-compose.limits.yml up -d --force-recreate
 ```
 
-Значения в `docker-compose.limits.yml` — стартовые. Подберите их под свою машину по выводу `scripts/05-limits.sh normal`: если там есть `OOMKilled=true`, `nr_throttled` растёт, а часть ответов не `200`, поднимайте лимиты ступенями и повторяйте.
+Значения в `docker-compose.limits.yml` - стартовые. Подберите их под свою машину по выводу `scripts/05-limits.sh normal`: если там есть `OOMKilled=true`, `nr_throttled` растёт, а часть ответов не `200`, поднимайте лимиты ступенями и повторяйте.
