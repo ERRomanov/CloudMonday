@@ -1,0 +1,80 @@
+name: Good Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'cloud-lab3/**'
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}/backend
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip' # Кеширование зависимостей
+          cache-dependency-path: cloud-lab3/backend/requirements.txt
+      - name: Install deps
+        run: pip install -r cloud-lab3/backend/requirements.txt
+      - name: Run tests
+        run: cd cloud-lab3/backend && pytest test_syntax.py
+
+  build-scan-push:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Build image (using FAT base for Trivy)
+        run: |
+          # Временно меняем базовый образ на "жирный", чтобы Trivy нашел уязвимости
+          sed -i 's/python:3.12.7-slim-bookworm/python:3.12.7/g' ./cloud-lab3/backend/Dockerfile
+          docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} ./cloud-lab3/backend
+
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@0.20.0
+        with:
+          image-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}'
+          format: 'table'
+          exit-code: '1' # Падаем, если есть уязвимости
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Push image
+        run: docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
+
+  deploy:
+    needs: build-scan-push
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      
+      - name: Login to GHCR
+        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+        
+      - name: Deploy with Docker Compose
+        run: |
+          # Подменяем тег latest на наш коммит в compose файле
+          sed -i "s|image: notes-backend:good|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}|g" ./cloud-lab3/docker-compose.yml
+          docker compose -f ./cloud-lab3/docker-compose.yml up -d --build
+          sleep 10 # ждем, пока поднимется
+          
+      - name: Curl check
+        run: |
+          curl -f http://localhost:8080/api/health || exit 1
+          echo "Сервис живой!"

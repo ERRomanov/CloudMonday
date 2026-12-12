@@ -1,0 +1,24 @@
+name: Bad Pipeline
+
+on:
+  push:
+    branches: [ "main" ]
+    paths:
+      - 'cloud-lab3/**'
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # 1. ПЛОХО: Версия экшена не зафиксирована (main вместо v4)
+      - uses: actions/checkout@main
+
+      # 2. ПЛОХО: Секреты захардкожены прямо в пайплайне
+      - name: Login to GHCR
+        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      # 3. ПЛОХО: Нет тестов, нет сканирования уязвимостей, просто слепая сборка и пуш
+      - name: Build and Push
+        run: |
+          docker build -t ghcr.io/${{ github.repository }}/backend:latest ./cloud-lab3/backend
+          docker push ghcr.io/${{ github.repository }}/backend:latest
