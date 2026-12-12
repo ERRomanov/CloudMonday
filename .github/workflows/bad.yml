@@ -20,5 +20,5 @@ jobs:
       # 3. ПЛОХО: Нет тестов, нет сканирования уязвимостей, просто слепая сборка и пуш
       - name: Build and Push
         run: |
-          docker build -t ghcr.io/${{ github.repository }}/backend:latest ./cloud-lab3/backend
-          docker push ghcr.io/${{ github.repository }}/backend:latest
+          docker build -t ghcr.io/erromanov/cloudmonday/backend:latest ./cloud-lab3/backend
+          docker push ghcr.io/erromanov/cloudmonday/backend:latest
