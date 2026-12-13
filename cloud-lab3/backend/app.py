@@ -7,8 +7,6 @@ from flask import Flask, jsonify, request
 
 app = Flask(__name__)
 
-raise Exception("Специально сломал сервис для проверки отката!")
-
 # Идентификатор экземпляра (по умолчанию — имя контейнера/хоста).
 INSTANCE_ID = os.getenv("INSTANCE_ID", socket.gethostname())
 
