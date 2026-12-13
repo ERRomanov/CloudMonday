@@ -5,6 +5,11 @@ on:
     branches: [ "main" ]
     paths:
       - 'cloud-lab3/**'
+  workflow_dispatch: # <-- ДОБАВИЛИ КНОПКУ РУЧНОГО ЗАПУСКА
+    inputs:
+      image_tag:
+        description: 'Хеш коммита для отката'
+        required: false
 
 env:
   REGISTRY: ghcr.io
@@ -19,7 +24,7 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-          cache: 'pip' # Кеширование зависимостей
+          cache: 'pip'
           cache-dependency-path: cloud-lab3/backend/requirements.txt
       - name: Install deps
         run: pip install -r cloud-lab3/backend/requirements.txt
@@ -41,7 +46,7 @@ jobs:
         with:
           image-ref: '${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}'
           format: 'table'
-          exit-code: '1' # Падаем, если есть уязвимости
+          exit-code: '1'
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
@@ -67,8 +72,12 @@ jobs:
         
       - name: Deploy with Docker Compose
         run: |
-          # Подменяем тег latest на наш коммит в compose файле
-          sed -i "s|image: notes-backend:good|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}|g" ./cloud-lab3/docker-compose.yml
+          # Если передан хеш для отката, используем его. Иначе - текущий.
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
+          
+          echo "Деплоим образ с тегом: $TAG"
+          sed -i "s|image: notes-backend:good|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG|g" ./cloud-lab3/docker-compose.yml
           docker compose -f ./cloud-lab3/docker-compose.yml up -d
           sleep 10
           
