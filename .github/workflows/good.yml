@@ -32,10 +32,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       
-      - name: Build image (using FAT base for Trivy)
+      - name: Build image
         run: |
-          # Временно меняем базовый образ на "жирный", чтобы Trivy нашел уязвимости
-          sed -i 's/python:3.12.7-slim-bookworm/python:3.12.7/g' ./cloud-lab3/backend/Dockerfile
           docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} ./cloud-lab3/backend
 
       - name: Run Trivy vulnerability scanner
