@@ -66,6 +66,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # качаем всю историю коммитов, чтобы откатиться по хешу
       
       - name: Login to GHCR
         run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
@@ -75,18 +77,22 @@ jobs:
           TAG="${{ github.event.inputs.image_tag }}"
           if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
           
-          echo "Деплоим образ с тегом: $TAG"
+          echo "Деплоим версию: $TAG"
           
-          # 1. Скачиваем готовый образ из хранилища
-          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG
+          # Пытаемся скачать готовый образ из хранилища (GHCR)
+          if docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG; then
+            echo "Образ найден в GHCR! Используем его."
+            docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
+          else
+            echo "Образ не найден в GHCR! Откатываемся через исходный код..."
+            git checkout $TAG  # <-- МАГИЯ ЗДЕСЬ: переключаемся на старый коммит
+            docker build -t notes-backend:good ./cloud-lab3/backend
+          fi
           
-          # 2. Переименовываем его в то имя, которое ждет docker-compose (notes-backend:good)
-          docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
-          
-          # 3. Собираем только ФРОНТЕНД (его мы не пушим в GHCR, он должен собраться локально)
+          # Собираем фронтенд
           docker compose -f ./cloud-lab3/docker-compose.yml build frontend
           
-          # 4. Запускаем весь стек БЕЗ пересборки (флаг --no-build)
+          # Запускаем стек БЕЗ пересборки бэка
           docker compose -f ./cloud-lab3/docker-compose.yml up -d --no-build
           sleep 10
           
