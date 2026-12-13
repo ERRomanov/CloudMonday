@@ -21,6 +21,8 @@ RUN pip install -r requirements.txt
 # ======================= Стадия 2: финальный образ =======================
 FROM python:3.12.7-slim-bookworm
 
+# ОБНОВЛЯЕМ ПАКЕТЫ, ЧТОБЫ ЗАКРЫТЬ CVE (как требует лаба)
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 # Отдельный пользователь без прав входа и без домашнего каталога с данными.
 RUN groupadd --system --gid 10001 app \
  && useradd  --system --uid 10001 --gid app --no-create-home --shell /usr/sbin/nologin app

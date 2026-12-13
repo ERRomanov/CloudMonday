@@ -69,8 +69,8 @@ jobs:
         run: |
           # Подменяем тег latest на наш коммит в compose файле
           sed -i "s|image: notes-backend:good|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}|g" ./cloud-lab3/docker-compose.yml
-          docker compose -f ./cloud-lab3/docker-compose.yml up -d --build
-          sleep 10 # ждем, пока поднимется
+          docker compose -f ./cloud-lab3/docker-compose.yml up -d
+          sleep 10
           
       - name: Curl check
         run: |
