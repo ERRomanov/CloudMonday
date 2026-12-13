@@ -8,7 +8,7 @@ on:
   workflow_dispatch: # <-- ДОБАВИЛИ КНОПКУ РУЧНОГО ЗАПУСКА
     inputs:
       image_tag:
-        description: 'Хеш коммита для отката'
+        description: 'Хеш коммита для отката (оставь пустым для обычного деплоя)'
         required: false
 
 env:
@@ -72,13 +72,22 @@ jobs:
         
       - name: Deploy with Docker Compose
         run: |
-          # Если передан хеш для отката, используем его. Иначе - текущий.
           TAG="${{ github.event.inputs.image_tag }}"
           if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
           
           echo "Деплоим образ с тегом: $TAG"
-          sed -i "s|image: notes-backend:good|image: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG|g" ./cloud-lab3/docker-compose.yml
-          docker compose -f ./cloud-lab3/docker-compose.yml up -d
+          
+          # 1. Скачиваем готовый образ из хранилища
+          docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG
+          
+          # 2. Переименовываем его в то имя, которое ждет docker-compose (notes-backend:good)
+          docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
+          
+          # 3. Собираем только ФРОНТЕНД (его мы не пушим в GHCR, он должен собраться локально)
+          docker compose -f ./cloud-lab3/docker-compose.yml build frontend
+          
+          # 4. Запускаем весь стек БЕЗ пересборки (флаг --no-build)
+          docker compose -f ./cloud-lab3/docker-compose.yml up -d --no-build
           sleep 10
           
       - name: Curl check
