@@ -8,7 +8,7 @@ on:
   workflow_dispatch: # <-- ДОБАВИЛИ КНОПКУ РУЧНОГО ЗАПУСКА
     inputs:
       image_tag:
-        description: 'Хеш коммита для отката (оставь пустым для обычного деплоя)'
+        description: 'Хеш коммита для отката'
         required: false
 
 env:
