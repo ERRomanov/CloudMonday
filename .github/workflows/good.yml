@@ -84,8 +84,8 @@ jobs:
             echo "Образ найден в GHCR! Используем его."
             docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
           else
-            echo "Образ не найден в GHCR! Откатываемся через исходный код..."
-            git checkout $TAG  # <-- МАГИЯ ЗДЕСЬ: переключаемся на старый коммит
+            echo "Образ не найден в GHCR, откатываемся через исходный код..."
+            git checkout $TAG  # переключаемся на старый коммит
             docker build -t notes-backend:good ./cloud-lab3/backend
           fi
           
