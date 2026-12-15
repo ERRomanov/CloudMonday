@@ -517,7 +517,8 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 | `server-status` | 403 | 2641 | Nginx stub_status, запрещён |
 | `xmlrpc.php` | 403 | 2641 | WordPress XML-RPC, запрещён |
 
-![Рис. 2. Результат ffuf с фильтром 301 и калибровкой](06_ffuf_filtered.png)
+![Рис. 2. Результат ffuf с фильтром 301 и калибровкой](images/06_ffuf_filtered.png)
+
 *Рис. 2. Результат `ffuf` с фильтром `301` и калибровкой: 8 значимых путей.*
 
 ---
@@ -542,9 +543,11 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 Оба вернули `301 Moved Permanently`, `Location` совпадает с исходным URL на `bigwood.ru`, `X-Redirect-By: WordPress`. **SSRF и open-redirect не подтверждены**, зафиксирован self-redirect / шум wildcard-301.
 
 ![Рис. 4. /render/https://www.google.com](images/04_render_google.png)
+
 *Рис. 4. `/render/https://www.google.com`: self-redirect `301`, SSRF/open-redirect не подтверждены.*
 
 ![Рис. 5. /render/http://127.0.0.1:80](images/05_render_127.png)
+
 *Рис. 5. `/render/http://127.0.0.1:80`: self-redirect `301`, обращения к loopback нет.*
 
 **Рекомендация:** единый `404` для несуществующих путей, исправить канонические редиректы WordPress/Nginx.
@@ -553,7 +556,8 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 
 `curl -I https://bigwood.ru/login` → `302 Found`, `Location: https://bigwood.ru/wp-login.php`, `Cache-Control: no-store, private`, `Expires: 1984`.
 
-![Рис. 6. /login отдаёт 302 на /wp-login.php](iamges/07_login.png)
+![Рис. 6. /login отдаёт 302 на /wp-login.php](images/07_login.png)
+
 *Рис. 6. `/login` отдаёт `302` на `/wp-login.php`; стандартная страница входа доступна извне.*
 
 **Рекомендация:** ограничить `wp-login.php` по IP/VPN или WAF, включить rate-limit и 2FA, скрыть/переименовать URL входа.
@@ -563,6 +567,7 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 `POST https://bigwood.ru/wp-admin/admin-ajax.php` без `action` возвращает `0` (`wp_die('0')`). Эндпоинт доступен без авторизации и явно разрешён в `robots.txt`.
 
 ![Рис. 7. POST на admin-ajax.php возвращает 0](images/03_admin_ajax.png)
+
 *Рис. 7. `POST` на `admin-ajax.php` без `action` возвращает `0` — эндпоинт доступен анонимно.*
 
 **Рекомендация:** минимизировать `nopriv`-экшены, настроить WAF/лимиты на перебор `action`.
@@ -589,6 +594,7 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 Защита работает, но текст ошибки раскрывает имя плагина `DRA` (Info / Low).
 
 ![Рис. 8. REST API 401 rest_cannot_access](images/02_rest_dra.png)
+
 *Рис. 8. REST API: `401 rest_cannot_access`, доступ запрещён плагином DRA.*
 
 ### 5.2. SSRF/open-redirect `/render/` — не подтверждены.
