@@ -450,7 +450,7 @@ nginx настроен как единая точка входа: принуди
 
 ---
 
-## 1. Краткое резюме (Executive Summary)
+## 1. Краткое описание
 
 Ресурс работает на **WordPress** (`X-Redirect-By: WordPress`, каталоги `wp-admin` / `wp-content` / `wp-includes`, `xmlrpc.php`, sitemap Yoast SEO) за **DDoS-Guard** (`Server: ddos-guard`, cookies `__ddg*`). Версия Nginx скрыта.
 
