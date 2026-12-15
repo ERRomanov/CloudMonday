@@ -5,10 +5,15 @@ on:
     branches: [ "main" ]
     paths:
       - 'cloud-lab3/**'
-  workflow_dispatch: # <-- ДОБАВИЛИ КНОПКУ РУЧНОГО ЗАПУСКА
+  workflow_dispatch:
     inputs:
+      check_only:
+        description: 'Только проверить скачивание из GHCR'
+        type: boolean
+        default: true
       image_tag:
-        description: 'Хеш коммита для отката'
+        description: 'Полный SHA коммита'
+        type: string
         required: false
 
 env:
@@ -16,7 +21,35 @@ env:
   IMAGE_NAME: erromanov/cloudmonday/backend
 
 jobs:
+  check-image:
+    if: github.event_name == 'workflow_dispatch' && inputs.check_only
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.image_tag }}
+    steps:
+      - name: Check commit SHA
+        run: |
+          if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Укажи полный SHA коммита из 40 символов"
+            exit 1
+          fi
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Pull image from GHCR
+        run: |
+          IMAGE="$REGISTRY/$IMAGE_NAME:$TAG"
+          echo "Скачиваем $IMAGE"
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+
   test:
+    if: github.event_name == 'push' || !inputs.check_only
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -73,8 +106,9 @@ jobs:
         run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
         
       - name: Deploy with Docker Compose
+        env:
+          TAG: ${{ inputs.image_tag }}
         run: |
-          TAG="${{ github.event.inputs.image_tag }}"
           if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
           
           echo "Деплоим версию: $TAG"
