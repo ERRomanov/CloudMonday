@@ -8,13 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       check_only:
-        description: 'Только проверить скачивание из GHCR'
+        description: 'Только проверить скачивание из GHCR (сними галочку для отката)'
         type: boolean
         default: true
       image_tag:
         description: 'Полный SHA коммита'
         type: string
-        required: false
+        required: true
 
 env:
   REGISTRY: ghcr.io
@@ -30,7 +30,7 @@ jobs:
       - name: Check commit SHA
         run: |
           if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Укажи полный SHA коммита из 40 символов"
+            echo "::error::Укажи полный SHA коммита"
             exit 1
           fi
 
@@ -49,7 +49,7 @@ jobs:
           docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
 
   test:
-    if: github.event_name == 'push' || !inputs.check_only
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,41 +96,53 @@ jobs:
 
   deploy:
     needs: build-scan-push
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'push' && needs.build-scan-push.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && !inputs.check_only)
+      )
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'push' && github.sha || inputs.image_tag }}
     steps:
+      - name: Check commit SHA
+        run: |
+          if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Укажи полный SHA коммита"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0 # качаем всю историю коммитов, чтобы откатиться по хешу
-      
+          persist-credentials: false
+
       - name: Login to GHCR
-        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-        
-      - name: Deploy with Docker Compose
-        env:
-          TAG: ${{ inputs.image_tag }}
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Pull backend from GHCR
         run: |
-          if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
-          
-          echo "Деплоим версию: $TAG"
-          
-          # Пытаемся скачать готовый образ из хранилища (GHCR)
-          if docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG; then
-            echo "Образ найден в GHCR! Используем его."
-            docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
-          else
-            echo "Образ не найден в GHCR, откатываемся через исходный код..."
-            git checkout $TAG  # переключаемся на старый коммит
-            docker build -t notes-backend:good ./cloud-lab3/backend
-          fi
-          
-          # Собираем фронтенд
-          docker compose -f ./cloud-lab3/docker-compose.yml build frontend
-          
-          # Запускаем стек БЕЗ пересборки бэка
-          docker compose -f ./cloud-lab3/docker-compose.yml up -d --no-build
-          sleep 10
-          
+          IMAGE="$REGISTRY/$IMAGE_NAME:$TAG"
+          echo "Скачиваем $IMAGE"
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+
+      - name: Start services
+        working-directory: cloud-lab3
+        run: |
+          docker compose -f docker-compose.yml -f - up -d --no-build --wait --wait-timeout 120 <<EOF
+          services:
+            backend:
+              image: "$REGISTRY/$IMAGE_NAME:$TAG"
+            frontend:
+              image: nginx:1.27.2-alpine
+              volumes:
+                - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+                - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
+          EOF
+
       - name: Curl check
-        run: |
-          curl -f http://localhost:8080/api/health || exit 1
-          echo "Сервис живой!"
+        run: curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://localhost:8080/api/health
