@@ -617,7 +617,6 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 
 ---
 
-## 7. Общие рекомендации
+## 7. Итог
 
-1. **Nginx:** `server_tokens off`; единый `404`; `allow 127.0.0.1; deny all;` для `/server-status`; запрет `/xmlrpc.php`, `/phpmyadmin`, `/cgi-bin`; security-заголовки.
-2. **WordPress:** защита `wp-login.php`, 2FA, аудит `nopriv`-экшенов `admin-ajax.php`, обновление ядра/плагинов, скрытие имён защитных плагинов в ошибках.
+Дальше никуда зайти не получилось( Попытка взлома не удалась.
