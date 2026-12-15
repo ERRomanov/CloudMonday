@@ -439,3 +439,178 @@ nginx продолжает отдавать страницу, а запросы 
 ## 9. Вывод
 
 nginx настроен как единая точка входа: принудительный HTTPS, статика фронтенда, балансировка `/api` между двумя копиями бэкенда, ограничение частоты запросов, виртуальные хосты, `alias`, свои страницы 404 и 50x, базовая авторизация для `/admin`. Главный результат достигнут: при остановке любого из двух бэкендов сайт продолжает отвечать с кодом 200, запросы автоматически уходят на живой экземпляр, а после восстановления упавшая копия снова получает трафик. Все пункты подтверждены скриптом `check.sh` (18 из 18).
+
+# Отчёт по практическому заданию («со звёздочкой»)
+## Аудит безопасности веб-сервера Nginx и WordPress
+
+**Объект:** `https://bigwood.ru/`  
+**Периметр:** Nginx за DDoS-Guard, CMS WordPress  
+**Инструменты:** `ffuf`, `curl` (Windows PowerShell), анализ HTTP-заголовков  
+**Задача:** выявить не менее трёх уязвимостей или небезопасных конфигураций, подтвердить доказательствами и дать рекомендации.
+
+---
+
+## 1. Краткое резюме (Executive Summary)
+
+Ресурс работает на **WordPress** (`X-Redirect-By: WordPress`, каталоги `wp-admin` / `wp-content` / `wp-includes`, `xmlrpc.php`, sitemap Yoast SEO) за **DDoS-Guard** (`Server: ddos-guard`, cookies `__ddg*`). Версия Nginx скрыта.
+
+Выявлено **7 находок** уровня Info/Low/Medium:
+1. Раскрытие структуры и стека через `robots.txt`.
+2. Wildcard/self-redirect `301` на несуществующие пути (шум сканеров и петля на `/render/...`).
+3. Публично доступная `wp-login.php` (`/login` → `/wp-login.php`).
+4. Анонимно доступный `wp-admin/admin-ajax.php` (явно разрешён в `robots.txt`).
+5. Наличие служебных эндпоинтов `phpmyadmin`, `server-status`, `xmlrpc.php` (`403`, но обработчики подтверждены).
+6. Неполные security-заголовки и раскрытие инфраструктуры (`Server`, `X-Redirect-By`, IP в `__ddg9_`, урезанная CSP).
+7. Текст `401` REST API раскрывает защитный плагин `DRA`.
+
+Отрицательные результаты: SSRF/open-redirect через `/render/` не подтверждены; перечисление пользователей через REST API закрыто (`401`, плагин DRA).
+
+---
+
+## 2. Методика
+
+1. **Фаззинг директорий:** `ffuf` со словарём `common.txt` (4752 пути) по `https://bigwood.ru/FUZZ`.
+2. **Калибровка и фильтрация шума:** повторный прогон с `Calibration: true` и `Filter: Response status: 301`.
+3. **Ручная верификация:** `curl -I` / `curl -X POST` по `/login`, `/admin`, `/dashboard`, `/render/...`, `/wp-admin/admin-ajax.php`.
+4. **Проверка REST API и служебных файлов:** `/wp-json/...`, `robots.txt`, `xmlrpc.php`, `phpmyadmin`, `server-status`.
+5. **Аудит заголовков:** `CSP`, `HSTS`, `X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Server`.
+
+---
+
+## 3. Результаты сканирования `ffuf`
+
+### 3.1. Первичный прогон (текстовый вывод)
+
+Команда: `ffuf` по `https://bigwood.ru/FUZZ` (`common.txt`, 4752 запроса, ~49 req/sec, 0 ошибок).  
+Почти все ответы — `301, Size: 0` (признак wildcard-редиректа / catch-all).
+
+```text
+.well-known/ni          [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 736ms]
+0                       [Status: 301, Size: 0, Words: 1, Lines: 1, Duration: 739ms]
+admin                   [Status: 302, Size: 0, Words: 1, Lines: 1, Duration: 858ms]
+dashboard               [Status: 302, Size: 0, Words: 1, Lines: 1, Duration: 786ms]
+favicon.ico             [Status: 302, Size: 0, Words: 1, Lines: 1, Duration: 1114ms]
+login                   [Status: 302, Size: 0, Words: 1, Lines: 1, Duration: 930ms]
+pdf                     [Status: 301, Size: 231, Words: 14, Lines: 8, Duration: 14ms]
+phpmyadmin              [Status: 403, Size: 2641, Words: 168, Lines: 117, Duration: 11ms]
+robots.txt              [Status: 200, Size: 353, Words: 35, Lines: 17, Duration: 9ms]
+server-status           [Status: 403, Size: 2641, Words: 168, Lines: 117, Duration: 17ms]
+wp-admin                [Status: 301, Size: 236, Words: 14, Lines: 8, Duration: 17ms]
+wp-content              [Status: 301, Size: 238, Words: 14, Lines: 8, Duration: 14ms]
+wp-includes             [Status: 301, Size: 239, Words: 14, Lines: 8, Duration: 14ms]
+xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Duration: 72ms]
+:: Progress: [4752/4752] :: Job [1/1] :: 49 req/sec :: Duration: [0:01:47] :: Errors: 0 ::
+```
+
+*Рис. 1. Первичный вывод `ffuf` (текст): массовые `301 Size 0` на произвольные пути.*
+
+### 3.2. Повторный прогон с фильтрацией (`Filter: 301`, `Calibration: true`)
+
+| Путь | Статус | Size | Наблюдение |
+|---|---:|---:|---|
+| `robots.txt` | 200 | 353 | Доступен, раскрывает структуру |
+| `admin` | 302 | 0 | Редирект на `wp-login.php` |
+| `dashboard` | 302 | 0 | Редирект |
+| `login` | 302 | 0 | Редирект на `wp-login.php` |
+| `favicon.ico` | 302 | 0 | Нетипичный редирект |
+| `phpmyadmin` | 403 | 2641 | Запрещён, обработчик есть |
+| `server-status` | 403 | 2641 | Nginx stub_status, запрещён |
+| `xmlrpc.php` | 403 | 2641 | WordPress XML-RPC, запрещён |
+
+![Рис. 2. Результат ffuf с фильтром 301 и калибровкой](06_ffuf_filtered.png)
+*Рис. 2. Результат `ffuf` с фильтром `301` и калибровкой: 8 значимых путей.*
+
+---
+
+## 4. Выявленные находки
+
+### 4.1. Раскрытие структуры и CMS через `robots.txt` (Info / Low)
+
+`https://bigwood.ru/robots.txt` (`200 OK`, 353 байта) указывает на WordPress, `/wp-admin/`, `/xmlrpc.php`, `/cgi-bin`, `/author/`, `sitemap_index.xml` и разрешает `/wp-admin/admin-ajax.php`.
+
+![Рис. 3. Содержимое robots.txt](01_robots.png)
+*Рис. 3. Содержимое `robots.txt` (HTTP 200): раскрытие CMS, служебных путей и sitemap.*
+
+**Рекомендация:** не полагаться на `robots.txt` как защиту; закрыть служебные пути в Nginx/WAF, ограничить `/wp-admin/` по IP/VPN.
+
+### 4.2. Wildcard/self-redirect `301` на несуществующие пути (Low / Medium)
+
+Запросы:
+- `curl -I "https://bigwood.ru/render/https://www.google.com"`
+- `curl -I "https://bigwood.ru/render/http://127.0.0.1:80"`
+
+Оба вернули `301 Moved Permanently`, `Location` совпадает с исходным URL на `bigwood.ru`, `X-Redirect-By: WordPress`. **SSRF и open-redirect не подтверждены**, зафиксирован self-redirect / шум wildcard-301.
+
+![Рис. 4. /render/https://www.google.com](04_render_google.png)
+*Рис. 4. `/render/https://www.google.com`: self-redirect `301`, SSRF/open-redirect не подтверждены.*
+
+![Рис. 5. /render/http://127.0.0.1:80](05_render_127.png)
+*Рис. 5. `/render/http://127.0.0.1:80`: self-redirect `301`, обращения к loopback нет.*
+
+**Рекомендация:** единый `404` для несуществующих путей, исправить канонические редиректы WordPress/Nginx.
+
+### 4.3. Публично доступная страница входа WordPress (Low / Medium)
+
+`curl -I https://bigwood.ru/login` → `302 Found`, `Location: https://bigwood.ru/wp-login.php`, `Cache-Control: no-store, private`, `Expires: 1984`.
+
+![Рис. 6. /login отдаёт 302 на /wp-login.php](07_login.png)
+*Рис. 6. `/login` отдаёт `302` на `/wp-login.php`; стандартная страница входа доступна извне.*
+
+**Рекомендация:** ограничить `wp-login.php` по IP/VPN или WAF, включить rate-limit и 2FA, скрыть/переименовать URL входа.
+
+### 4.4. Анонимно доступный `wp-admin/admin-ajax.php` (Info / Low)
+
+`POST https://bigwood.ru/wp-admin/admin-ajax.php` без `action` возвращает `0` (`wp_die('0')`). Эндпоинт доступен без авторизации и явно разрешён в `robots.txt`.
+
+![Рис. 7. POST на admin-ajax.php возвращает 0](03_admin_ajax.png)
+*Рис. 7. `POST` на `admin-ajax.php` без `action` возвращает `0` — эндпоинт доступен анонимно.*
+
+**Рекомендация:** минимизировать `nopriv`-экшены, настроить WAF/лимиты на перебор `action`.
+
+### 4.5. Служебные эндпоинты `phpmyadmin`, `server-status`, `xmlrpc.php` (Low / Info)
+
+Все три отдают `403` (Size `2641`). Прямой доступ закрыт, но наличие обработчиков подтверждено; `server-status` указывает на `stub_status` Nginx.
+
+**Рекомендация:** `server-status` оставить только с `127.0.0.1`; отключить/скрыть `xmlrpc.php` и `phpmyadmin`.
+
+### 4.6. Заголовки безопасности и раскрытие инфраструктуры (Low / Medium)
+
+Есть `Strict-Transport-Security: max-age=31536000;` и `Content-Security-Policy: upgrade-insecure-requests;`.  
+Нет `X-Content-Type-Options`, `X-Frame-Options`/`frame-ancestors`, `Referrer-Policy`, полноценного CSP.  
+Раскрываются `Server: ddos-guard`, `X-Redirect-By: WordPress`, IP клиента в cookie `__ddg9_` (`185.119.0.121`).
+
+---
+
+## 5. Отрицательные результаты
+
+### 5.1. REST API user enumeration — закрыт (DRA)
+
+Ответ: `code: "rest_cannot_access"`, `message: "DRA: Only authenticated users can access the REST API."`, `status: 401`.  
+Защита работает, но текст ошибки раскрывает имя плагина `DRA` (Info / Low).
+
+![Рис. 8. REST API 401 rest_cannot_access](02_rest_dra.png)
+*Рис. 8. REST API: `401 rest_cannot_access`, доступ запрещён плагином DRA.*
+
+### 5.2. SSRF/open-redirect `/render/` — не подтверждены.
+### 5.3. Path Traversal через `alias` Nginx — не подтверждён на имеющихся данных.
+
+---
+
+## 6. Сводная таблица находок
+
+| № | Находка | Критичность | Доказательство | Рекомендация |
+|---|---|---|---|---|
+| 1 | Раскрытие CMS и путей через `robots.txt` | Info / Low | Рис. 3 | Не полагаться на `robots.txt`; закрыть служебные пути в Nginx/WAF |
+| 2 | Wildcard/self-redirect `301`, шум и петля `/render/` | Low / Medium | Рис. 1, 4, 5 | Единый `404`, исправить канонические редиректы |
+| 3 | Публичная `wp-login.php` | Low / Medium | Рис. 2, 6 | IP/VPN, rate-limit, 2FA, скрыть URL входа |
+| 4 | Анонимный `admin-ajax.php` (`POST` → `0`) | Info / Low | Рис. 7 | Контроль `nopriv`-экшенов, WAF-правила |
+| 5 | Наличие `phpmyadmin`, `server-status`, `xmlrpc.php` (`403`) | Low / Info | Рис. 2 | `server-status` только `127.0.0.1`; отключить/скрыть остальные |
+| 6 | Неполные security-заголовки, fingerprinting | Low / Medium | Рис. 4–6 | `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, CSP |
+| 7 | Текст `401` раскрывает плагин `DRA` | Info / Low | Рис. 8 | Нейтральный текст `401` |
+
+---
+
+## 7. Общие рекомендации
+
+1. **Nginx:** `server_tokens off`; единый `404`; `allow 127.0.0.1; deny all;` для `/server-status`; запрет `/xmlrpc.php`, `/phpmyadmin`, `/cgi-bin`; security-заголовки.
+2. **WordPress:** защита `wp-login.php`, 2FA, аудит `nopriv`-экшенов `admin-ajax.php`, обновление ядра/плагинов, скрытие имён защитных плагинов в ошибках.
