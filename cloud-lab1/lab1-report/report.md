@@ -530,6 +530,7 @@ xmlrpc.php              [Status: 403, Size: 2641, Words: 168, Lines: 117, Durati
 `https://bigwood.ru/robots.txt` (`200 OK`, 353 байта) указывает на WordPress, `/wp-admin/`, `/xmlrpc.php`, `/cgi-bin`, `/author/`, `sitemap_index.xml` и разрешает `/wp-admin/admin-ajax.php`.
 
 ![Рис. 3. Содержимое robots.txt](images/01_robots.png)
+
 *Рис. 3. Содержимое `robots.txt` (HTTP 200): раскрытие CMS, служебных путей и sitemap.*
 
 **Рекомендация:** не полагаться на `robots.txt` как защиту; закрыть служебные пути в Nginx/WAF, ограничить `/wp-admin/` по IP/VPN.
