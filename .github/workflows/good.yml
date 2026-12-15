@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       check_only:
-        description: 'Только проверить скачивание из GHCR (сними галочку для отката)'
+        description: 'Только проверить скачивание из GHCR (снять галочку для отката)'
         type: boolean
         default: true
       image_tag:

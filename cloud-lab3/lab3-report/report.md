@@ -10,11 +10,10 @@
 ## 2. Плохой пайплайн (`bad.yml`)
 Я сделал «плохой» пайплайн, в котором намеренно наделал косяков (bad practices):
 1. **Не зафиксированы версии экшенов:** использовал `actions/checkout@main`. Если завтра мейнтейнеры что-то сломают, пайплайн упадет.
-2. **Секреты не вынесены в Secrets:** в теории токен захардкожен прямо в yml файле.
-3. **Слепая сборка:** нет стадии тестирования, нет сканирования на уязвимости (Trivy). Просто собрали и залили, даже если код сломан.
+2. **Всё летит в `latest`.** Каждый пуш перезаписывает один и тот же тег. Как потом найти нужную версию?
+3. **Слепая сборка.** Нет ни тестов, ни скана через Trivy. Просто собрали и залили.
 
-Скрин работы плохого пайплайна (зеленый, но он ничего не проверяет):
-![Bad Pipeline](images/bad-pipeline-success.png)
+В комментарии про токен я сам напутал. В обоих пайплайнах он лежит в Secrets (`GHCR_TOKEN`).
 
 **Полный код `bad.yml`:**
 ```yaml
@@ -25,10 +24,6 @@ on:
     branches: [ "main" ]
     paths:
       - 'cloud-lab3/**'
-
-permissions:
-  contents: read
-  packages: write
 
 jobs:
   build-and-deploy:
@@ -49,12 +44,11 @@ jobs:
 ```
 
 ## 3. Хороший пайплайн (`good.yml`)
-В хорошем пайплайне я исправил эти практики:
-1. Зафиксировал версии экшенов (`@v4`, `@v5`).
-2. Токен для Docker хранится в Secrets репозитория (`GHCR_TOKEN`).
+1. Для checkout и setup-python указал версии (`@v4` и `@v5`), для pip включил кеш.
+2. Образу бэка даю тег по полному хешу коммита (`github.sha`).
 3. Добавил стадию тестирования (`pytest`), которая ловит ошибки синтаксиса.
-4. Добавил сканирование образа на уязвимости через **Trivy** (падает при `CRITICAL` и `HIGH`).
-5. Добавил стадию деплоя и проверку `curl`.
+4. После сборки прогоняю образ через Trivy. Если есть `CRITICAL` или `HIGH`, для которых уже вышел фикс, пайплайн падает.
+5. Если всё ок, пушу образ в GHCR, поднимаю сервис через Docker Compose и проверяю его через `curl`.
 
 **Полный код `good.yml`:**
 ```yaml
@@ -67,16 +61,49 @@ on:
       - 'cloud-lab3/**'
   workflow_dispatch:
     inputs:
+      check_only:
+        description: 'Только проверить скачивание из GHCR (снять галочку для отката)'
+        type: boolean
+        default: true
       image_tag:
-        description: 'Хеш коммита для отката'
-        required: false
+        description: 'Полный SHA коммита'
+        type: string
+        required: true
 
 env:
   REGISTRY: ghcr.io
   IMAGE_NAME: erromanov/cloudmonday/backend
 
 jobs:
+  check-image:
+    if: github.event_name == 'workflow_dispatch' && inputs.check_only
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.image_tag }}
+    steps:
+      - name: Check commit SHA
+        run: |
+          if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Укажи полный SHA коммита"
+            exit 1
+          fi
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Pull image from GHCR
+        run: |
+          IMAGE="$REGISTRY/$IMAGE_NAME:$TAG"
+          echo "Скачиваем $IMAGE"
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+
   test:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -96,9 +123,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
       - name: Build image
         run: |
           docker build -t ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }} ./cloud-lab3/backend
+
       - name: Run Trivy vulnerability scanner
         uses: aquasecurity/trivy-action@master
         with:
@@ -108,61 +137,73 @@ jobs:
           ignore-unfixed: true
           vuln-type: 'os,library'
           severity: 'CRITICAL,HIGH'
+
       - name: Log in to the Container registry
         uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR_TOKEN }}
+
       - name: Push image
         run: docker push ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
 
   deploy:
     needs: build-scan-push
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'push' && needs.build-scan-push.result == 'success') ||
+        (github.event_name == 'workflow_dispatch' && !inputs.check_only)
+      )
     runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.event_name == 'push' && github.sha || inputs.image_tag }}
     steps:
+      - name: Check commit SHA
+        run: |
+          if [[ ! "$TAG" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Укажи полный SHA коммита"
+            exit 1
+          fi
+
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
+
       - name: Login to GHCR
-        run: echo "${{ secrets.GHCR_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
-      - name: Deploy with Docker Compose
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.repository_owner }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Pull backend from GHCR
         run: |
-          TAG="${{ github.event.inputs.image_tag }}"
-          if [ -z "$TAG" ]; then TAG="${{ github.sha }}"; fi
-          echo "Деплоим версию: $TAG"
-          if docker pull ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG; then
-            docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:$TAG notes-backend:good
-          else
-            echo "Образ не найден в GHCR! Откатываемся через исходный код..."
-            git checkout $TAG
-            docker build -t notes-backend:good ./cloud-lab3/backend
-          fi
-          docker compose -f ./cloud-lab3/docker-compose.yml build frontend
-          docker compose -f ./cloud-lab3/docker-compose.yml up -d --no-build
-          sleep 10
+          IMAGE="$REGISTRY/$IMAGE_NAME:$TAG"
+          echo "Скачиваем $IMAGE"
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE"
+
+      - name: Start services
+        working-directory: cloud-lab3
+        run: |
+          docker compose -f docker-compose.yml -f - up -d --no-build --wait --wait-timeout 120 <<EOF
+          services:
+            backend:
+              image: "$REGISTRY/$IMAGE_NAME:$TAG"
+            frontend:
+              image: nginx:1.27.2-alpine
+              volumes:
+                - ./frontend/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+                - ./frontend/index.html:/usr/share/nginx/html/index.html:ro
+          EOF
+
       - name: Curl check
-        run: |
-          curl -f http://localhost:8080/api/health || exit 1
-          echo "Сервис живой!"
+        run: curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://localhost:8080/api/health
 ```
 
 ## 4. Пайплайн ловит плохой код
-Чтобы проверить, что тесты реально работают, я специально сломал синтаксис в `app.py` (удалил скобку). Пайплайн покраснел на стадии `test`, деплой не произошел.
-
-## 5. Security-gate (Trivy)
-Сначала мы собрали образ на «жирном» базовом образе `python:3.12.7`. Trivy нашел кучу уязвимостей в пакетах `zlib1g`, `wget` и уронил пайплайн. Анлак.
-![Trivy Failed](images/trivy-cve-failed.png)
-
-Потом я пофиксил это, вернув легкий `slim` образ и добавив в Dockerfile обновление пакетов (`apt-get upgrade`). Trivy позеленел.
-
-**Таблица до/после:**
-| Стадия | CRITICAL | HIGH | Итог |
-|---|---|---|---|
-| Жирный `python:3.12.7` | 211 | 2518 | Красный (заблокировано) |
-| `slim` + `apt-get upgrade` | 0 | 0 | Зеленый |
-
-Для проверки работы тестов я использовал `test_syntax.py`, который компилирует все файлы Python в папке:
+В `test_syntax.py` у меня один тест. Он проверяет синтаксис всех Python-файлов в папке.
 ```python
 import py_compile
 import glob
@@ -172,32 +213,84 @@ def test_python_syntax():
         py_compile.compile(file, doraise=True)
 ```
 
-## 6. Хороший код доезжает сам
-После всех фиксов пайплайн стал зеленым. Все стадии (`test -> build-scan-push -> deploy`) прошли, сервис задеплоился, `curl` ответил, что всё живое.
+Чтобы проверить, доедет ли код с упавшим тестом до деплоя, я дописал в этот же файл ещё один тест.
 
-Для того чтобы Trivy перестал находить уязвимости в системных пакетах, я добавил в `Dockerfile` обновление пакетов:
-```dockerfile
-FROM python:3.12.7-slim-bookworm
-
-# ОБНОВЛЯЕМ ПАКЕТЫ, ЧТОБЫ ЗАКРЫТЬ CVE
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-
-# Отдельный пользователь без прав входа...
+```python
+def test_failure():
+    assert 1 == 2
 ```
 
-![Good Pipeline](images/good-pipeline-success.png)
+Запушил [`860d4e1`](https://github.com/ERRomanov/CloudMonday/commit/860d4e1). В [Good Pipeline №24](https://github.com/ERRomanov/CloudMonday/actions/runs/49655199108) упал `test`, а `build-scan-push` и `deploy` даже не запустились. У обоих на скрине 0 секунд.
+
+![Good Pipeline №24 — test упал, сборка и деплой пропущены](images/test-failed.png)
+
+Проверка синтаксиса прошла, а вот доказать, что 1 = 2, не получилось. В логах pytest видно `1 failed, 1 passed`.
+
+![Ошибка в test_failure](images/test-log.png)
+
+А вот [Bad Pipeline №19](https://github.com/ERRomanov/CloudMonday/actions/runs/49655199241) на том же коммите спокойно собрал образ и запушил его в `latest`. У него тестов вообще нет, так что всё зелёное.
+
+![Bad Pipeline №19 на том же коммите 860d4e1](images/bad-pipeline-success.png)
+
+## 5. Security-gate (Trivy)
+Сначала мы собрали образ на «жирном» базовом образе `python:3.12.7`. Trivy нашел кучу уязвимостей в пакетах `zlib1g`, `wget` и уронил пайплайн. Анлак.
+![Trivy Failed](images/trivy-cve-failed.png)
+
+Потом я пофиксил это, вернув легкий `slim` образ и добавив в Dockerfile обновление пакетов (`apt-get upgrade`). Trivy позеленел.
+
+```dockerfile
+FROM python:3.12.7-slim-bookworm
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+```
+
+**Таблица до/после:**
+| Стадия | CRITICAL | HIGH | Итог |
+|---|---|---|---|
+| Жирный `python:3.12.7` | 211 | 2518 | Красный (заблокировано) |
+| `slim` + `apt-get upgrade` | 0 | 0 | Зеленый |
+
+## 6. Хороший код доезжает сам
+Убрал `test_failure` и запушил [`fix tests`](https://github.com/ERRomanov/CloudMonday/commit/189f629). Дальше всё само. В [прогоне №25](https://github.com/ERRomanov/CloudMonday/actions/runs/49657061173) прошли тесты, сборка, Trivy, пуш образа и деплой. Серый `check-image` тут в порядке, он запускается только вручную.
+
+![Good Pipeline №25 после удаления падающего теста](images/good-pipeline-success.png)
+
+Вот что вернул [`curl` в конце деплоя](https://github.com/ERRomanov/CloudMonday/actions/runs/49657061173/job/152946099167).
+
+```console
+$ curl -fsS --retry 5 --retry-connrefused --retry-delay 2 http://localhost:8080/api/health
+{"db":"up","instance":"3d177e6790cf","status":"ok"}
+```
 
 ## 7. Со звёздочкой: Откат (Rollback)
-**Схема отката:** я тегирую образы по хешу коммита (`github.sha`). Если новая версия падает, я иду в Actions, нажимаю `Run workflow` и ввожу хеш старого коммита.
+За рабочую версию взял коммит `6dffa68`. В [прогоне №10](https://github.com/ERRomanov/CloudMonday/actions/runs/49043910377/job/150856655451) образ бэка уже был собран и залит в GHCR. В последней строке видны полный тег и digest образа.
 
-Я специально задеплоил битую версию (сервис падал на старте). `curl` вернул ошибку, деплой покраснел.
-![Broken Prod](images/broken-prod-deploy-failed.png)
+![Пуш рабочей версии в GHCR](images/ghcr-push.png)
 
-Затем я запустил откат, передав хеш `6dffa68`.
-![Manual Trigger](images/rollback-manual-trigger.png)
+Потом я специально добавил в `app.py` строчку `raise Exception("Специально сломал сервис для проверки отката!")`. Синтаксис правильный, поэтому тест прошёл. А при запуске бэк упал, контейнер стал `unhealthy` и [деплой покраснел](https://github.com/ERRomanov/CloudMonday/actions/runs/49100343505). До `curl` дело даже не дошло.
 
-Так как нужного образа в GHCR не оказалось (мы его тогда не сохранили), пайплайн через магию Git (`git checkout 6dffa68`) переключился на старый коммит, собрал его из исходников и запустил. Сервис снова ожил! Время отката: около 2 минут.
-![Rollback Log](images/rollback-log-success.png)
+![Бэкенд не стартовал](images/broken-prod-deploy-failed.png)
+
+С откатом я сначала сам себе усложнил жизнь. Передавал `6dffa68`, а образ пушил с полным хешем. Для Docker это два разных тега. Поэтому и получал `not found`. Пересборку из Git убрал.
+
+Чтобы повторить откат, в Actions открываем `Good Pipeline` → `Run workflow`, снимаем галочку «Только проверить скачивание из GHCR» и вставляем полный хеш рабочей версии. Я использовал вот этот.
+
+```text
+6dffa68a6b5c09c04a75ae271fac7f488c06e484
+```
+
+В [прогоне №23](https://github.com/ERRomanov/CloudMonday/actions/runs/49652034701) запустился только `deploy`. Тесты, сборку и пуш образа пропустили.
+
+![Ручной откат за 37 секунд](images/rollback-success.png)
+
+`docker pull` скачал готовый образ. Сверил digest с тем, что был при пуше в №10. Совпадает целиком, от `beb56067` до `d5e0821d`.
+
+![Скачивание образа из GHCR по полному SHA](images/rollback-pull.png)
+
+Каждый прогон у нас идёт на новом раннере GitHub Actions. На нём я поднял через `docker compose up --no-build` старую версию бэка, Postgres и Nginx. Откатывал только бэк, фронт за это время не менялся.
+
+Все три контейнера стали `Healthy`, а `curl` вернул `"db":"up"` и `"status":"ok"`. От ручного запуска до ответа сервиса прошло **34 секунды**, весь прогон занял **37 секунд**.
+
+![Состояние контейнеров и ответ curl после отката](images/rollback-health.png)
 
 ## 8. Вывод
-Пайплайн настроен. Он реально защищает от попадания плохого кода в прод (тесты и Trivy блокируют сборку). В случае неудачи с релизом, мы можем откатиться на предыдущую рабочую версию одной кнопкой через GitHub Actions, не трогая сервер руками.
+На одном и том же коммите плохой пайплайн залил образ в `latest`, а хороший остановился на тестах. После фикса сервис поднялся сам. Если косяк всплывает уже при запуске, можно взять полный хеш прошлой рабочей версии и за один прогон поднять её из GHCR.
